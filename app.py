@@ -498,7 +498,7 @@ if rekening_siap:
                             h["df_rekap_bulan"].to_excel(writer, sheet_name=f"{pref}_Rekap_Bulan", index=False)
                             h["df_bank"].to_excel(writer, sheet_name=f"{pref}_Ekstrak_PDF", index=False)
 
-                nama_dl = "Hasil_Rekonsiliasi_Multi_Rekening.xlsx" if len(hasil_semua_rekening) > 1 else f"Hasil_Rekonsiliasi_{hasil_semua_rekening['nama_rek']}.xlsx"
+                nama_dl = "Hasil_Rekonsiliasi_Multi_Rekening.xlsx" if len(hasil_semua_rekening) > 1 else f"Hasil_Rekonsiliasi_{hasil_semua_rekening[0]['nama_rek']}.xlsx"
                 st.download_button("📥 Download File Excel Hasil Rekonsiliasi (.xlsx)", data=output_buffer.getvalue(), file_name=nama_dl, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
 
                 tabs_rek = st.tabs([f"🏦 {h['nama_rek']} ({h['bank']})" for h in hasil_semua_rekening])
