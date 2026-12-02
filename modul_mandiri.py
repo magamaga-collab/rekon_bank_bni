@@ -330,11 +330,15 @@ def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
     df_bank['Keterangan_Upper'] = df_bank['Keterangan'].astype(str).str.upper()
     df_odoo['Label_Upper'] = df_odoo['Label'].astype(str).str.upper()
 
-    # 1. Akumulasi Biaya Admin (Dikelompokkan Per Bulan)
+    # 1. Akumulasi Biaya Admin Asli Mandiri (Hanya Biaya Adm, Clearing Fee, dan Biaya VA UBP <= Rp 25.000)
     filter_bank_fee = (
-        df_bank['Keterangan_Upper'].str.contains('TRANSACTION FEE|BIAYA ADM|TRANSFER FEE|INHOUSETRF KE GNC')
-        & (df_bank['Debet'] > 0) & (df_bank['Debet'] <= 249000)
-    )
+        df_bank['Debet'] > 0
+    ) & (
+        df_bank['Keterangan_Upper'].str.startswith('BIAYA ADM') |
+        df_bank['Keterangan_Upper'].str.startswith('CLEARING FEE') |
+        df_bank['Keterangan_Upper'].str.contains('TRANSACTION FEE|INHOUSETRF KE GNC') |
+        (df_bank['Keterangan_Upper'].str.startswith('UBP') & (df_bank['Debet'] <= 10000))
+    ) & (df_bank['Debet'] <= 25000)
 
     filter_odoo_fee = (
         df_odoo['Label_Upper'].str.contains('BY TRANSFER|BIAYA ADM|ADM MAN|ADM BNI')
@@ -359,7 +363,7 @@ def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
         rekon_fee_rows.append({
             'Tanggal_Clean': tgl_fee,
             'Status_Rekonsiliasi': status_fee, 'Tipe': 'Keluar (Total Fee)',
-            'Keterangan': f"Akumulasi Transaction Fee & Admin Bank Koran [{bln}] (Total: Rp{total_fee_bank:,.2f})",
+            'Keterangan': f"Akumulasi Biaya Admin & Clearing Bank [{bln}] (Total: Rp{total_fee_bank:,.2f})",
             'Debet': total_fee_bank, 'Kredit': 0.0,
             'Label': f"Total Catatan Admin di GL [{bln}] (Total: Rp{total_fee_odoo:,.2f})",
             'Credit': total_fee_odoo, 'Debit': 0.0
