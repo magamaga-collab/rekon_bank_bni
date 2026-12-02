@@ -1,3 +1,18 @@
+"""
+================================================================================
+MODUL REKONSILIASI BANK BNI DIRECT
+ATURAN PEMELIHARAAN FILE (WAJIB DIPATUHI SAAT REVISI):
+1. File ini dibagi menjadi 4 wilayah kerja:
+   - # region [1] HELPER_DAN_SALDO_AWAL_BNI
+   - # region [2] EKSTRAKTOR_PDF_BNI
+   - # region [3] FILTER_BIAYA_ADMIN_DAN_JAGIR_BNI
+   - # region [4] MESIN_REKONSILIASI_DAN_AUDIT_BNI
+2. DILARANG mengubah # region [1] & [2] (Parser PDF BNI 217/331) kecuali diminta khusus.
+3. Saat memberikan revisi, tuliskan HANYA region yang diubah secara UTUH dari
+   baris '# region [X]' sampai '# endregion [X]' (maksimal 110 baris per blok).
+================================================================================
+"""
+# region [1] HELPER_DAN_SALDO_AWAL_BNI
 import pdfplumber
 import pandas as pd
 import re
@@ -107,6 +122,8 @@ def get_dbcr(words, date_y):
             if w["text"].strip() in ("D", "K"):
                 return w["text"].strip()
     return None
+# endregion [1]
+# region [2] EKSTRAKTOR_PDF_BNI
 def ekstrak_pdf_bni(pdf_file):
     transactions = []
     page_transaction_counts = Counter()
@@ -191,6 +208,8 @@ def ekstrak_pdf_bni(pdf_file):
         running_balance = pdf_balance
 
     return df, opening_balance, running_balance, errors
+# endregion [2]
+# region [3] FILTER_BIAYA_ADMIN_DAN_JAGIR_BNI
 def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_odoo_raw['Tanggal_Clean'] = pd.to_datetime(df_odoo_raw['Date'], errors='coerce').dt.strftime('%Y-%m-%d')
     df_odoo_raw['Debit'] = pd.to_numeric(df_odoo_raw['Debit'], errors='coerce').fillna(0)
@@ -213,7 +232,7 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_bank['Keterangan_Upper'] = df_bank['Keterangan'].astype(str).str.strip().str.upper()
     df_odoo['Label_Upper'] = df_odoo['Label'].astype(str).str.strip().str.upper()
 
-    # 1. Akumulasi Biaya Admin, Transfer, RTGS, dan Buku Cek BNI (Ketat agar transfer vendor tidak ikut terambil)
+    # 1. Akumulasi Biaya Admin, Transfer, RTGS, dan Buku Cek BNI
     filter_bank_fee = (
         (
             df_bank['Keterangan_Upper'].str.contains('BIAYA TRANSFER BNI|BY TRX BIFAST|BY TRX ATM PRIMA|TRANSACTION FEE|BIAYA ADM|BY ADM|BY ADMINISTRASI|TRANSFER FEE|INHOUSETRF KE GNC')
@@ -284,6 +303,8 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
         jagir_rows.append(r_dict)
 
     df_rekon_jagir = pd.DataFrame(jagir_rows)
+# endregion [3]
+# region [4] MESIN_REKONSILIASI_DAN_AUDIT_BNI
     # 3. Transaksi Normal
     filter_bank_normal = ~filter_bank_fee & ~filter_bunga_pajak_bank
     df_bank_normal = df_bank[filter_bank_normal].copy().reset_index(drop=True)
@@ -395,3 +416,4 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
 
     df_export = pd.concat([df_laporan_final, baris_audit], ignore_index=True)
     return df_export, df_laporan_final, pesan_audit
+# endregion [4]
