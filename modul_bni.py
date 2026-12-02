@@ -213,20 +213,23 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_bank['Keterangan_Upper'] = df_bank['Keterangan'].astype(str).str.strip().str.upper()
     df_odoo['Label_Upper'] = df_odoo['Label'].astype(str).str.strip().str.upper()
 
-    # 1. Akumulasi Biaya Admin & Transfer BNI (Hanya biaya bank asli <= Rp 50.000, bukan transfer vendor)
+    # 1. Akumulasi Biaya Admin, Transfer, RTGS, dan Buku Cek BNI (Ketat agar transfer vendor tidak ikut terambil)
     filter_bank_fee = (
         (
             df_bank['Keterangan_Upper'].str.contains('BIAYA TRANSFER BNI|BY TRX BIFAST|BY TRX ATM PRIMA|TRANSACTION FEE|BIAYA ADM|BY ADM|BY ADMINISTRASI|TRANSFER FEE|INHOUSETRF KE GNC')
             & ~df_bank['Keterangan_Upper'].str.contains('TRANSFER KE|PEMINDAHAN')
             & (df_bank['Debet'] > 0) & (df_bank['Debet'] <= 50000)
         )
+        | (df_bank['Debet'] == 600)
+        | (df_bank['Debet'] == 2500)
+        | (df_bank['Debet'] == 6500)
 
-        | (df_bank['Debet'] == 600) | (df_bank['Debet'] == 2500) | (df_bank['Debet'] == 6500)
-        | (df_bank['Keterangan_Upper'].str.contains('RTGS KE') & (df_bank['Debet'] == 30000))
+        | (df_bank['Keterangan_Upper'].str.contains('RTGS KE|PEMBBN. 1 BH RTGS|BIAYA 1 RTGS|BIAYA RTGS') & (df_bank['Debet'] == 30000))
+        | (df_bank['Keterangan_Upper'].str.contains('BY CEK|BUKU CEK') & (df_bank['Debet'] > 0) & (df_bank['Debet'] <= 250000))
     )
 
     filter_odoo_fee = (
-        df_odoo['Label_Upper'].str.contains('BY TRANSFER|BIAYA ADM|BY ADMINISTRASI|ADM MAN|ADM BNI')
+        df_odoo['Label_Upper'].str.contains('BY TRANSFER|BIAYA ADM|BY ADMINISTRASI|BIAYA RTGS|BY CEK|BUKU CEK|ADM MAN|ADM BNI')
         & ~df_odoo['Label_Upper'].str.contains('NET JAGIR|VENDOR PAYMENT')
         & (df_odoo['Credit'] > 0)
     )
@@ -248,7 +251,7 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
         rekon_fee_rows.append({
             'Tanggal_Clean': tgl_fee,
             'Status_Rekonsiliasi': status_fee, 'Tipe': 'Keluar (Total Fee)',
-            'Keterangan': f"Akumulasi Biaya Transfer & Admin Bank Koran [{bln}] (Total: Rp{total_fee_bank:,.2f})",
+            'Keterangan': f"Akumulasi Biaya Transfer, Admin Bank, dan Buku Cek Koran [{bln}] (Total: Rp{total_fee_bank:,.2f})",
             'Debet': total_fee_bank, 'Kredit': 0.0,
             'Label': f"Total Catatan Admin di Odoo [{bln}] (Total: Rp{total_fee_odoo:,.2f})",
             'Credit': total_fee_odoo, 'Debit': 0.0
