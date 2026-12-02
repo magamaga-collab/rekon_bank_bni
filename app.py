@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import io
+import traceback
 import re
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import PatternFill, Font
@@ -539,4 +540,15 @@ if rekening_siap:
                             st.dataframe(h["df_bank"], use_container_width=True, height=420)
 
             except Exception as e:
-                st.error(f"Terjadi kesalahan saat memproses file: {e}")
+                tb_list = traceback.extract_tb(e.__traceback__)
+                    lokasi_error = tb_list[-1]  # Titik paling akhir tempat error terjadi
+
+                    st.error(
+                        f"**Terjadi Kesalahan (`{type(e).__name__}`):** {e}\n\n"
+                        f"📍 **File:** `{lokasi_error.filename}`\n"
+                        f"🔢 **Baris ke-:** `{lokasi_error.lineno}` (di dalam fungsi `{lokasi_error.name}`)\n"
+                        f"💻 **Kode Bermasalah:** `{lokasi_error.line}`"
+                    )
+
+                    with st.expander("🔍 Lihat Jejak Error Lengkap (Full Traceback)"):
+                        st.code(traceback.format_exc(), language="python")
