@@ -541,14 +541,14 @@ if rekening_siap:
 
             except Exception as e:
                 tb_list = traceback.extract_tb(e.__traceback__)
-                    lokasi_error = tb_list[-1]  # Titik paling akhir tempat error terjadi
+                lokasi_error = tb_list[-1]  # Titik paling akhir tempat error terjadi
 
-                    st.error(
-                        f"**Terjadi Kesalahan (`{type(e).__name__}`):** {e}\n\n"
-                        f"📍 **File:** `{lokasi_error.filename}`\n"
-                        f"🔢 **Baris ke-:** `{lokasi_error.lineno}` (di dalam fungsi `{lokasi_error.name}`)\n"
-                        f"💻 **Kode Bermasalah:** `{lokasi_error.line}`"
-                    )
+                st.error(
+                    f"**Terjadi Kesalahan (`{type(e).__name__}`):** {e}\n\n"
+                    f"📍 **File:** `{lokasi_error.filename}`\n"
+                    f"🔢 **Baris ke-:** `{lokasi_error.lineno}` (di dalam fungsi `{lokasi_error.name}`)\n"
+                    f"💻 **Kode Bermasalah:** `{lokasi_error.line}`"
+                )
 
-                    with st.expander("🔍 Lihat Jejak Error Lengkap (Full Traceback)"):
-                        st.code(traceback.format_exc(), language="python")
+                with st.expander("🔍 Lihat Jejak Error Lengkap (Full Traceback)"):
+                    st.code(traceback.format_exc(), language="python")
