@@ -8,7 +8,7 @@ from itertools import combinations
 def clean_num_bni(val_str):
     if not val_str:
         return 0.0
-    s = str(val_str).strip().replace(",", "")
+    s = re.sub(r"[^\d\.\-]", "", str(val_str).replace(",", ""))
     try:
         return float(s)
     except ValueError:
@@ -25,95 +25,106 @@ def ekstrak_pdf_bni(pdf_file):
             full_text += "\n" + text
             words = page.extract_words()
 
-            # Deteksi baris berdasarkan posisi vertikal (top)
-            lines_dict = {}
+            # Cari posisi header tabel agar tidak membaca kop surat atas
+            header_tops = [
+                w["top"] for w in words
+                if w["text"].lower() in ("posting", "description", "balance", "keterangan", "saldo")
+                and w["top"] < 300
+            ]
+            header_y = max(header_tops) if header_tops else 110
+
+            # Temukan semua tanggal berformat DD/MM/YYYY di kolom kiri (x0 < 120)
+            raw_anchors = []
             for w in words:
-                top_key = round(w["top"] / 3.0) * 3.0
-                lines_dict.setdefault(top_key, []).append(w)
+                if w["top"] > header_y + 2 and w["x0"] < 120:
+                    if re.fullmatch(r"\d{2}/\d{2}/\d{4}", w["text"]):
+                        raw_anchors.append((w["top"], w["text"]))
 
-            sorted_tops = sorted(lines_dict.keys())
-            current_tx = None
+            raw_anchors.sort(key=lambda x: x[0])
 
-            for top in sorted_tops:
-                line_words = sorted(lines_dict[top], key=lambda x: x["x0"])
-                line_text = " ".join(w["text"] for w in line_words).strip()
+            # Gabungkan tanggal yang berada pada baris yang sama (Posting Date & Value Date)
+            anchors = []
+            for top_v, dt_s in raw_anchors:
+                if not anchors or abs(top_v - anchors[-1][0]) > 8:
+                    anchors.append((top_v, dt_s))
 
-                # Lewati header & footer standar BNI Direct
-                if any(skip in line_text.upper() for skip in [
-                    "POSTING DATE", "TANGGAL POSTING", "ACCOUNT STATEMENT",
-                    "HALAMAN", "PAGE ", "SALDO AWAL", "OPENING BALANCE",
-                    "TOTAL DEBIT", "TOTAL CREDIT", "SALDO AKHIR", "CLOSING BALANCE"
-                ]):
-                    continue
-
-                # Cek apakah awal baris mengandung tanggal (DD/MM/YYYY atau DD-MM-YYYY atau DD MMM YYYY)
-                date_match = re.match(
-                    r"^(\d{2}[/-]\d{2}[/-]\d{4}|\d{2}\s+[A-Za-z]{3}\s+\d{4})\b",
-                    line_text
-                )
-
-                if date_match:
-                    if current_tx:
-                        transactions.append(current_tx)
-
-                    raw_date = date_match.group(1)
-                    parsed_date = None
-                    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%d %b %Y"):
-                        try:
-                            parsed_date = datetime.strptime(raw_date, fmt)
-                            break
-                        except ValueError:
-                            continue
-
-                    # Ekstrak angka nominal di sisi kanan (Debet, Kredit, Saldo)
-                    amounts = re.findall(r"\b\d{1,3}(?:,\d{3})*\.\d{2}\b", line_text)
-                    debet_val, kredit_val, saldo_val = 0.0, 0.0, 0.0
-
-                    if len(amounts) >= 2:
-                        saldo_val = clean_num_bni(amounts[-1])
-                        mutasi_val = clean_num_bni(amounts[-2])
-                        # Tentukan posisi kolom Debet vs Kredit berdasarkan koordinat x0 kata nominal
-                        amount_words = [
-                            w for w in line_words
-                            if re.fullmatch(r"\d{1,3}(?:,\d{3})*\.\d{2}", w["text"])
-                        ]
-                        if len(amount_words) >= 2:
-                            x_mutasi = amount_words[-2]["x0"]
-                            if x_mutasi < 430:
-                                debet_val = mutasi_val
-                            else:
-                                kredit_val = mutasi_val
-
-                    # Bersihkan tanggal dan angka nominal dari keterangan
-                    ket_clean = line_text[len(raw_date):].strip()
-                    for amt in amounts:
-                        ket_clean = ket_clean.replace(amt, "").strip()
-
-                    current_tx = {
-                        "Tanggal": parsed_date if parsed_date else raw_date,
-                        "Keterangan": ket_clean,
-                        "Debet": debet_val,
-                        "Kredit": kredit_val,
-                        "Saldo": saldo_val,
-                        "Halaman": page_number
-                    }
+            for i, (anchor_y, date_str) in enumerate(anchors):
+                y_start = anchor_y - 4
+                if i + 1 < len(anchors):
+                    y_end = anchors[i + 1][0] - 4
                 else:
-                    if current_tx:
-                        # Abaikan baris ringkasan angka footer halaman yang menempel
-                        if not re.fullmatch(r"[\d,\.\s]+", line_text):
-                            # Bersihkan sisa angka mutasi kumulatif di akhir baris jika ada
-                            cleaned_extra = re.sub(r"\b\d{1,3}(?:,\d{3})+\.\d{2}\b", "", line_text).strip()
-                            if cleaned_extra:
-                                current_tx["Keterangan"] += " " + cleaned_extra
-            if current_tx:
-                transactions.append(current_tx)
-                current_tx = None
+                    footer_tops = [
+                        w["top"] for w in words
+                        if w["top"] > anchor_y and w["text"].lower() in ("ending", "total", "saldo")
+                        and w["x0"] < 300
+                    ]
+                    y_end = min(footer_tops) - 3 if footer_tops else page.height - 35
 
+                parsed_date = datetime.strptime(date_str, "%d/%m/%Y")
+
+                # Ambil semua kata dalam blok transaksi ini
+                blk = [w for w in words if y_start <= w["top"] < y_end]
+                blk.sort(key=lambda w: (round(w["top"] / 2.5), w["x0"]))
+
+                # Cari semua angka nominal berformat 1,234.56 atau 0.00 di dalam blok
+                amt_candidates = [
+                    w for w in blk
+                    if w["x0"] >= 300 and re.fullmatch(r"\d{1,3}(?:,\d{3})*\.\d{2}", w["text"])
+                ]
+                amt_candidates.sort(key=lambda w: (round(w["top"] / 2.5), w["x0"]))
+
+                debet_val, kredit_val, saldo_val = 0.0, 0.0, 0.0
+                if len(amt_candidates) >= 2:
+                    mutasi_w = amt_candidates[0]
+                    saldo_w = amt_candidates[-1]
+                    mutasi_val = clean_num_bni(mutasi_w["text"])
+                    saldo_val = clean_num_bni(saldo_w["text"])
+
+                    # Cek apakah ada huruf D atau K di dekat angka mutasi
+                    dk_near = [
+                        w["text"].upper() for w in blk
+                        if abs(w["top"] - mutasi_w["top"]) < 8
+                        and w["x0"] > mutasi_w["x0"]
+                        and w["text"].upper() in ("D", "K", "DB", "CR")
+                    ]
+                    if dk_near:
+                        if dk_near[0] in ("K", "CR"):
+                            kredit_val = mutasi_val
+                        else:
+                            debet_val = mutasi_val
+                    else:
+                        # Fallback berdasarkan posisi koordinat x0 kolom Debet vs Kredit
+                        if mutasi_w["x0"] < 420:
+                            debet_val = mutasi_val
+                        else:
+                            kredit_val = mutasi_val
+
+                # Susun keterangan bersih (buang tanggal, jam, journal, dan angka nominal kanan)
+                desc_parts = []
+                for w in blk:
+                    if w["x0"] < 140 or w["x0"] >= 350:
+                        continue
+                    txt = w["text"]
+                    if re.fullmatch(r"\d{2}/\d{2}/\d{4}", txt) or re.fullmatch(r"\d{2}:\d{2}:\d{2}", txt):
+                        continue
+                    if re.fullmatch(r"\d{1,3}(?:,\d{3})*\.\d{2}", txt):
+                        continue
+                    desc_parts.append(txt)
+
+                ket_clean = re.sub(r"\s+", " ", " ".join(desc_parts)).strip()
+
+                transactions.append({
+                    "Tanggal": parsed_date,
+                    "Keterangan": ket_clean,
+                    "Debet": debet_val,
+                    "Kredit": kredit_val,
+                    "Saldo": saldo_val,
+                    "Halaman": page_number
+                })
     df = pd.DataFrame(transactions)
     if df.empty:
         raise ValueError("Tidak ditemukan transaksi pada PDF BNI Direct.")
 
-    df["Keterangan"] = df["Keterangan"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
     df = df[(df["Debet"] != 0) | (df["Kredit"] != 0) | (df["Saldo"] != 0)].reset_index(drop=True)
 
     # Validasi saldo berjalan
@@ -283,7 +294,7 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_bank['Keterangan_Upper'] = df_bank['Keterangan'].astype(str).str.strip().str.upper()
     df_odoo['Label_Upper'] = df_odoo['Label'].astype(str).str.strip().str.upper()
 
-    # 1. Akumulasi Biaya Admin & Transfer BNI (Ketat: hanya awalan biaya bank resmi <= Rp 50.000, bukan transfer vendor)
+    # 1. Akumulasi Biaya Admin & Transfer BNI (Ketat: hanya biaya resmi bank <= Rp 50.000, bukan transfer vendor)
     filter_bank_fee = (
         (df_bank['Debet'] > 0) &
         (df_bank['Debet'] <= 50000) &
