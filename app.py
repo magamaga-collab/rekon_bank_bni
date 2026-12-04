@@ -322,21 +322,48 @@ def jalankan_rekon_satu_rekening(nama_rek, bank_pilihan, pdf_files, df_gl_raw, m
         df_p["Sumber_File"] = pdf_item.name
         hasil_ekstraksi_list.append({
             "tgl_awal": pd.to_datetime(df_p["Tanggal"]).min(),
-            "df": df_p, "saldo_awal": s_awal, "saldo_akhir": s_akhir, "errors": err_p
+            "df": df_p,
+            "saldo_awal": s_awal,
+            "saldo_akhir": s_akhir,
+            "errors": err_p,
+            "tot_deb_pdf": df_p.attrs.get("total_debet_pdf"),
+            "tot_krd_pdf": df_p.attrs.get("total_kredit_pdf"),
         })
 
     hasil_ekstraksi_list.sort(key=lambda x: x["tgl_awal"])
     df_bank = pd.concat([x["df"] for x in hasil_ekstraksi_list], ignore_index=True)
+
+    # Pertahankan total bawaan halaman terakhir PDF setelah pd.concat
+    list_deb_pdf = [x["tot_deb_pdf"] for x in hasil_ekstraksi_list if x["tot_deb_pdf"] is not None]
+    list_krd_pdf = [x["tot_krd_pdf"] for x in hasil_ekstraksi_list if x["tot_krd_pdf"] is not None]
+    if len(list_deb_pdf) == len(hasil_ekstraksi_list) and list_deb_pdf:
+        df_bank.attrs["total_debet_pdf"] = round(sum(list_deb_pdf), 2)
+    if len(list_krd_pdf) == len(hasil_ekstraksi_list) and list_krd_pdf:
+        df_bank.attrs["total_kredit_pdf"] = round(sum(list_krd_pdf), 2)
+
+    # Peta total bawaan PDF per bulan (untuk SUBTOTAL ASLI multi-bulan)
+    pdf_tot_per_bulan = {}
+    for x in hasil_ekstraksi_list:
+        if x["tot_deb_pdf"] is not None and x["tot_krd_pdf"] is not None:
+            bln_list = pd.to_datetime(x["df"]["Tanggal"], errors="coerce").dropna().dt.strftime("%Y-%m").unique()
+            if len(bln_list) == 1:
+                b_key = bln_list[0]
+                prev_d, prev_k = pdf_tot_per_bulan.get(b_key, (0.0, 0.0))
+                pdf_tot_per_bulan[b_key] = (round(prev_d + x["tot_deb_pdf"], 2), round(prev_k + x["tot_krd_pdf"], 2))
+
     saldo_awal = hasil_ekstraksi_list[0]["saldo_awal"]
     saldo_akhir = hasil_ekstraksi_list[-1]["saldo_akhir"]
     pdf_errors = [err for x in hasil_ekstraksi_list for err in x["errors"]]
 
     bulan_bank, bulan_gl, hilang_di_gl, hilang_di_bank = cek_kelengkapan_bulan(df_bank, df_book_normalized)
 
+    df_bank_in = df_bank.copy()
+    df_bank_in.attrs = dict(df_bank.attrs)
+
     if bank_pilihan == "BNI Direct":
-        df_export, df_laporan_final, pesan_audit = proses_rekonsiliasi_bni(df_bank.copy(), df_book_normalized)
+        df_export, df_laporan_final, pesan_audit = proses_rekonsiliasi_bni(df_bank_in, df_book_normalized)
     else:
-        df_export, df_laporan_final, pesan_audit = proses_rekonsiliasi_mandiri(df_bank.copy(), df_book_normalized)
+        df_export, df_laporan_final, pesan_audit = proses_rekonsiliasi_mandiri(df_bank_in, df_book_normalized)
 
     df_export, df_laporan_final, pesan_audit = perhalus_label_universal(df_export, df_laporan_final, pesan_audit)
     df_export, df_laporan_final = tambah_kolom_selisih(df_export, df_laporan_final)
@@ -359,8 +386,11 @@ def jalankan_rekon_satu_rekening(nama_rek, bank_pilihan, pdf_files, df_gl_raw, m
         blocks = []
         for bln in daftar_bulan:
             blocks.append(df_lf_bln[df_lf_bln["_Bln"] == bln].drop(columns=["_Bln"]))
-            b_db = round(pd.to_numeric(df_b_tmp[df_b_tmp["_Bln"] == bln]["Debet"], errors="coerce").fillna(0).sum(), 2)
-            b_kr = round(pd.to_numeric(df_b_tmp[df_b_tmp["_Bln"] == bln]["Kredit"], errors="coerce").fillna(0).sum(), 2)
+            if bln in pdf_tot_per_bulan:
+                b_db, b_kr = pdf_tot_per_bulan[bln]
+            else:
+                b_db = round(pd.to_numeric(df_b_tmp[df_b_tmp["_Bln"] == bln]["Debet"], errors="coerce").fillna(0).sum(), 2)
+                b_kr = round(pd.to_numeric(df_b_tmp[df_b_tmp["_Bln"] == bln]["Kredit"], errors="coerce").fillna(0).sum(), 2)
             g_db = round(df_g_tmp[df_g_tmp["_Bln"] == bln]["Debit"].sum(), 2)
             g_cr = round(df_g_tmp[df_g_tmp["_Bln"] == bln]["Credit"].sum(), 2)
             blocks.append(pd.DataFrame([
