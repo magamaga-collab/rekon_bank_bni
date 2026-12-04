@@ -27,7 +27,6 @@ def clean_double_printed(text):
         pairs = [s[i:i+2] for i in range(0, len(s), 2)]
         if all(len(p) == 2 and p[0] == p[1] for p in pairs):
             return "".join(p[0] for p in pairs)
-
     s = re.sub(r'\.\.+', '.', s)
     if '.' in s:
         bagian_kiri, bagian_kanan = s.split('.', 1)
@@ -72,57 +71,61 @@ def get_opening_balance(pdf):
     return balance
 
 
+def get_pdf_footer_totals(pdf):
+    for page in reversed(pdf.pages):
+        text = page.extract_text() or ""
+        m_deb = re.search(r"Total\s+Debet\s*:\s*(?:\d+\s+)?([\d,]+\.\d{2})", text, re.IGNORECASE)
+        m_crd = re.search(r"Total\s+Credit\s*:\s*(?:\d+\s+)?([\d,]+\.\d{2})", text, re.IGNORECASE)
+        if m_deb and m_crd:
+            return parse_money(m_deb.group(1)), parse_money(m_crd.group(1))
+    return None, None
+
+
 def extract_page_words(page):
     return page.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False, use_text_flow=False)
 
 
 def find_transaction_dates(words):
-    dates = []
-    for w in words:
-        if w["x0"] < 100 and re.fullmatch(r"\d{2}/\d{2}/\d{4}", w["text"]):
-            dates.append(w)
+    dates = [w for w in words if w["x0"] < 100 and re.fullmatch(r"\d{2}/\d{2}/\d{4}", w["text"])]
     return sorted(dates, key=lambda x: x["top"])
 
 
-def get_amount(words, date_y, dbcr):
-    candidates = []
-    for w in words:
-        if not (430 <= w["x0"] < 620):
-            continue
-        value = parse_money(w["text"])
-        if value is None or abs(w["top"] - date_y) > 90:
-            continue
-        candidates.append({"value": value, "y": w["top"], "distance": abs(w["top"] - date_y)})
-    if not candidates:
+def _merge_column_money(words, x_min, x_max, y_ref, y_tol=18):
+    col_words = [
+        w for w in words
+        if x_min <= w["x0"] < x_max and abs(w["top"] - y_ref) <= y_tol
+        and re.search(r"\d", w["text"])
+    ]
+    if not col_words:
         return None
-    if dbcr == "K":
-        nonzero = [c for c in candidates if c["value"] != 0]
-        if nonzero:
-            return min(nonzero, key=lambda c: c["distance"])["value"]
-        return 0.0
-    return min(candidates, key=lambda c: c["distance"])["value"]
+    col_words.sort(key=lambda w: (round(w["top"], 1), w["x0"]))
+    merged_text = "".join(w["text"].strip() for w in col_words)
+    val = parse_money(merged_text)
+    if val is not None:
+        return val
+    for w in sorted(col_words, key=lambda c: abs(c["top"] - y_ref)):
+        v = parse_money(w["text"])
+        if v is not None:
+            return v
+    return None
+
+
+def get_amount(words, date_y, dbcr):
+    return _merge_column_money(words, 415, 575, date_y, y_tol=20)
 
 
 def get_balance(words, date_y):
-    candidates = []
-    for w in words:
-        if w["x0"] < 615 or abs(w["top"] - date_y) > 8:
-            continue
-        value = parse_money(w["text"])
-        if value is not None:
-            candidates.append({"value": value, "distance": abs(w["top"] - date_y)})
-    if not candidates:
-        return None
-    return min(candidates, key=lambda c: c["distance"])["value"]
+    return _merge_column_money(words, 605, 800, date_y, y_tol=15)
 
 
 def get_dbcr(words, date_y):
     for w in words:
-        if 580 <= w["x0"] < 620 and abs(w["top"] - date_y) <= 8:
+        if 575 <= w["x0"] < 615 and abs(w["top"] - date_y) <= 10:
             if w["text"].strip() in ("D", "K"):
                 return w["text"].strip()
     return None
 # endregion [1]
+
 # region [2] EKSTRAKTOR_PDF_BNI
 def ekstrak_pdf_bni(pdf_file):
     transactions = []
@@ -130,6 +133,7 @@ def ekstrak_pdf_bni(pdf_file):
 
     with pdfplumber.open(pdf_file) as pdf:
         opening_balance = get_opening_balance(pdf)
+        footer_debet, footer_kredit = get_pdf_footer_totals(pdf)
 
         for page_number, page in enumerate(pdf.pages, start=1):
             words = extract_page_words(page)
@@ -140,7 +144,7 @@ def ekstrak_pdf_bni(pdf_file):
             centers = [w["top"] for w in date_words]
             for i, date_word in enumerate(date_words):
                 date_y = date_word["top"]
-                top_limit = 300 if i == 0 else (centers[i-1] + date_y) / 2
+                top_limit = 200 if i == 0 else (centers[i-1] + date_y) / 2
                 bottom_limit = 850 if i == len(date_words) - 1 else (date_y + centers[i+1]) / 2
 
                 row_words = [w for w in words if top_limit <= w["top"] < bottom_limit]
@@ -153,21 +157,20 @@ def ekstrak_pdf_bni(pdf_file):
                 saldo = get_balance(row_words, date_y)
                 prev_bal = transactions[-1]["Saldo"] if transactions else opening_balance
 
-                if nominal is None:
-                    if saldo is not None:
-                        nominal = round(abs(saldo - prev_bal), 2)
+                if saldo is None:
+                    if nominal is not None:
+                        saldo = round(prev_bal - (nominal if dbcr == "D" else 0.0) + (nominal if dbcr == "K" else 0.0), 2)
                     else:
                         raise ValueError(f"Nominal dan Saldo tidak ditemukan: Halaman {page_number}, tanggal {tanggal}")
 
-                if saldo is None:
-                    saldo = round(prev_bal - (nominal if dbcr == "D" else 0.0) + (nominal if dbcr == "K" else 0.0), 2)
+                if nominal is None:
+                    nominal = round(abs(saldo - prev_bal), 2)
 
-                prev_bal_check = transactions[-1]["Saldo"] if transactions else opening_balance
-                expected_bal_check = round(prev_bal_check - (nominal if dbcr == "D" else 0.0) + (nominal if dbcr == "K" else 0.0), 2)
+                expected_bal_check = round(prev_bal - (nominal if dbcr == "D" else 0.0) + (nominal if dbcr == "K" else 0.0), 2)
                 if abs(expected_bal_check - saldo) > 0.05:
-                    nominal = round(abs(saldo - prev_bal_check), 2)
+                    nominal = round(abs(saldo - prev_bal), 2)
 
-                description_words = [w for w in row_words if 330 <= w["x0"] < 480]
+                description_words = [w for w in row_words if 310 <= w["x0"] < 440]
                 description_words.sort(key=lambda w: (round(w["top"], 1), w["x0"]))
                 keterangan = re.sub(r"\s+", " ", " ".join(w["text"] for w in description_words)).strip()
 
@@ -193,6 +196,9 @@ def ekstrak_pdf_bni(pdf_file):
         df[col] = pd.to_numeric(df[col], errors="raise")
     df["Halaman"] = df["Halaman"].astype(int)
 
+    df.attrs["total_debet_pdf"] = footer_debet
+    df.attrs["total_kredit_pdf"] = footer_kredit
+
     running_balance = opening_balance
     errors = []
     for index, row in df.iterrows():
@@ -209,6 +215,7 @@ def ekstrak_pdf_bni(pdf_file):
 
     return df, opening_balance, running_balance, errors
 # endregion [2]
+
 # region [3] FILTER_BIAYA_ADMIN_DAN_JAGIR_BNI
 def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_odoo_raw['Tanggal_Clean'] = pd.to_datetime(df_odoo_raw['Date'], errors='coerce').dt.strftime('%Y-%m-%d')
@@ -400,6 +407,13 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     kolom_laporan = [c for c in ['Tanggal_Clean', 'Status_Rekonsiliasi', 'Tipe', 'Keterangan', 'Debet', 'Kredit', 'Saldo', 'Number', 'Partner', 'Label', 'Debit', 'Credit'] if c in df_laporan_akhir.columns]
     df_laporan_final = df_laporan_akhir[kolom_laporan].drop_duplicates(subset=['Tanggal_Clean', 'Keterangan', 'Debet', 'Number', 'Credit'], keep='first').sort_values(by='Tanggal_Clean').reset_index(drop=True)
 
+    pdf_deb_asli = df_bank_raw.attrs.get('total_debet_pdf')
+    pdf_crd_asli = df_bank_raw.attrs.get('total_kredit_pdf')
+    if pdf_deb_asli is not None:
+        total_debet_bank_asli = pdf_deb_asli
+    if pdf_crd_asli is not None:
+        total_kredit_bank_asli = pdf_crd_asli
+
     total_debit_rekon, total_credit_rekon = df_laporan_final['Debit'].fillna(0).sum(), df_laporan_final['Credit'].fillna(0).sum()
     selisih_debit_odoo, selisih_credit_odoo = round(total_debit_rekon - total_debit_bawaan, 2), round(total_credit_rekon - total_credit_bawaan, 2)
     total_debet_bank_rekon = round(df_laporan_final['Debet'].fillna(0).sum() + val_pajak_total_jagir, 2)
@@ -417,3 +431,4 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_export = pd.concat([df_laporan_final, baris_audit], ignore_index=True)
     return df_export, df_laporan_final, pesan_audit
 # endregion [4]
+
