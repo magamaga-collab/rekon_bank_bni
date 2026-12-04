@@ -128,6 +128,9 @@ def ekstrak_pdf_mandiri(pdf_file):
     closing_balance = float(closing_match.group(1).replace(",", ""))
     summary_credit = float(closing_match.group(3).replace(",", ""))
 
+    df.attrs["total_debet_pdf"] = summary_debit
+    df.attrs["total_kredit_pdf"] = summary_credit
+
     calculated_balance = opening_balance
     errors = []
     for index, row in df.iterrows():
@@ -151,6 +154,7 @@ def ekstrak_pdf_mandiri(pdf_file):
 
     return df, opening_balance, closing_balance, errors
 # endregion [2]
+
 # region [3] MESIN_PENCOCOKAN_TRANSAKSI_MANDIRI
 def rekon_lengkap_mandiri(df_bank_norm, df_odoo_norm, col_b, col_o, tipe_str, toleransi_hari=15, toleransi_nominal=1.0):
     b_sub = df_bank_norm[df_bank_norm[col_b] > 0].copy().reset_index(drop=True)
@@ -322,9 +326,13 @@ def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
     df_laporan_final = df_laporan_akhir[kolom_laporan].sort_values(by='Tanggal_Clean').reset_index(drop=True)
 
     # 4. Audit Cross-Check
+    pdf_deb_asli = df_bank_raw.attrs.get('total_debet_pdf')
+    pdf_crd_asli = df_bank_raw.attrs.get('total_kredit_pdf')
+    total_debet_bank_asli = pdf_deb_asli if pdf_deb_asli is not None else df_bank['Debet'].sum()
+    total_kredit_bank_asli = pdf_crd_asli if pdf_crd_asli is not None else df_bank['Kredit'].sum()
+
     total_debit_rekon, total_credit_rekon = df_laporan_final['Debit'].fillna(0).sum(), df_laporan_final['Credit'].fillna(0).sum()
     selisih_debit_odoo, selisih_credit_odoo = round(total_debit_rekon - total_debit_bawaan, 2), round(total_credit_rekon - total_credit_bawaan, 2)
-    total_debet_bank_asli, total_kredit_bank_asli = df_bank['Debet'].sum(), df_bank['Kredit'].sum()
     total_debet_bank_rekon = round(df_laporan_final['Debet'].fillna(0).sum() + val_pajak_total_jagir, 2)
     total_kredit_bank_rekon = round(df_laporan_final['Kredit'].fillna(0).sum() + val_pajak_total_jagir, 2)
     selisih_debet_bank, selisih_kredit_bank = round(total_debet_bank_rekon - total_debet_bank_asli, 2), round(total_kredit_bank_rekon - total_kredit_bank_asli, 2)
@@ -340,3 +348,4 @@ def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
     df_export = pd.concat([df_laporan_final, baris_audit], ignore_index=True)
     return df_export, df_laporan_final, pesan_audit
 # endregion [4]
+
