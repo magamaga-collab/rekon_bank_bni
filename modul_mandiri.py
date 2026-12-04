@@ -255,6 +255,10 @@ def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
     df_bank = df_bank_raw[df_bank_raw['Tanggal_Clean'].notna()].copy()
     df_odoo = df_odoo_raw[df_odoo_raw['Tanggal_Clean'].notna()].copy()
 
+    if baris_header_odoo.empty:
+        total_debit_bawaan = df_odoo['Debit'].sum()
+        total_credit_bawaan = df_odoo['Credit'].sum()
+
     df_bank['Debet'] = pd.to_numeric(df_bank['Debet'], errors='coerce').fillna(0)
     df_bank['Kredit'] = pd.to_numeric(df_bank['Kredit'], errors='coerce').fillna(0)
     df_bank['Keterangan_Upper'] = df_bank['Keterangan'].astype(str).str.upper()
@@ -352,4 +356,5 @@ def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
     df_export = pd.concat([df_laporan_final, baris_audit], ignore_index=True)
     return df_export, df_laporan_final, pesan_audit
 # endregion [4]
+
 
