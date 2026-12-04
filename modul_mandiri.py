@@ -159,6 +159,9 @@ def ekstrak_pdf_mandiri(pdf_file):
 def rekon_lengkap_mandiri(df_bank_norm, df_odoo_norm, col_b, col_o, tipe_str, toleransi_hari=15, toleransi_nominal=1.0):
     b_sub = df_bank_norm[df_bank_norm[col_b] > 0].copy().reset_index(drop=True)
     o_sub = df_odoo_norm[df_odoo_norm[col_o] > 0].copy().reset_index(drop=True)
+    kolom_bank_eksklusif = {'Keterangan', 'Debet', 'Kredit', 'Saldo', 'Halaman', 'Sumber_File', 'No. Referensi'}
+    o_sub = o_sub.drop(columns=[c for c in o_sub.columns if c in kolom_bank_eksklusif], errors='ignore')
+
     b_sub['id_b'], o_sub['id_o'] = b_sub.index, o_sub.index
     b_sub['dt_b'], o_sub['dt_o'] = pd.to_datetime(b_sub['Tanggal_Clean']), pd.to_datetime(o_sub['Tanggal_Clean'])
 
@@ -237,6 +240,7 @@ def rekon_lengkap_mandiri(df_bank_norm, df_odoo_norm, col_b, col_o, tipe_str, to
         hasil['Tipe'] = tipe_str
     return hasil
 # endregion [3]
+
 # region [4] FILTER_BIAYA_ADMIN_JAGIR_DAN_AUDIT_MANDIRI
 def proses_rekonsiliasi_mandiri(df_bank_raw, df_odoo_raw):
     df_odoo_raw['Tanggal_Clean'] = pd.to_datetime(df_odoo_raw['Date'], errors='coerce').dt.strftime('%Y-%m-%d')
