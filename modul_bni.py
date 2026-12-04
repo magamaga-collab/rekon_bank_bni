@@ -318,9 +318,18 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     filter_odoo_normal = ~filter_odoo_fee & ~filter_odoo_jagir
     df_odoo_normal = df_odoo[filter_odoo_normal].copy().reset_index(drop=True)
 
+    # Jika header GL tidak terbaca sebagai NaT, ambil hanya dari baris transaksi valid
+    if baris_header_odoo.empty:
+        total_debit_bawaan = df_odoo['Debit'].sum()
+        total_credit_bawaan = df_odoo['Credit'].sum()
+
     def rekon_lengkap_bni(df_b, df_o, col_b, col_o, tipe_str):
         b_sub = df_b[df_b[col_b] > 0].copy().reset_index(drop=True)
         o_sub = df_o[df_o[col_o] > 0].copy().reset_index(drop=True)
+        # Bersihkan kolom milik Bank yang tidak boleh tertimpa kolom kosong dari GL
+        kolom_bank_eksklusif = {'Keterangan', 'Debet', 'Kredit', 'Saldo', 'Halaman', 'Sumber_File'}
+        o_sub = o_sub.drop(columns=[c for c in o_sub.columns if c in kolom_bank_eksklusif], errors='ignore')
+
         b_sub['id_b'], o_sub['id_o'] = b_sub.index, o_sub.index
         b_sub['dt_b'], o_sub['dt_o'] = pd.to_datetime(b_sub['Tanggal_Clean']), pd.to_datetime(o_sub['Tanggal_Clean'])
 
@@ -409,10 +418,8 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
 
     pdf_deb_asli = df_bank_raw.attrs.get('total_debet_pdf')
     pdf_crd_asli = df_bank_raw.attrs.get('total_kredit_pdf')
-    if pdf_deb_asli is not None:
-        total_debet_bank_asli = pdf_deb_asli
-    if pdf_crd_asli is not None:
-        total_kredit_bank_asli = pdf_crd_asli
+    total_debet_bank_asli = pdf_deb_asli if pdf_deb_asli is not None else total_debet_bank_asli
+    total_kredit_bank_asli = pdf_crd_asli if pdf_crd_asli is not None else total_kredit_bank_asli
 
     total_debit_rekon, total_credit_rekon = df_laporan_final['Debit'].fillna(0).sum(), df_laporan_final['Credit'].fillna(0).sum()
     selisih_debit_odoo, selisih_credit_odoo = round(total_debit_rekon - total_debit_bawaan, 2), round(total_credit_rekon - total_credit_bawaan, 2)
@@ -431,4 +438,5 @@ def proses_rekonsiliasi_bni(df_bank_raw, df_odoo_raw):
     df_export = pd.concat([df_laporan_final, baris_audit], ignore_index=True)
     return df_export, df_laporan_final, pesan_audit
 # endregion [4]
+
 
