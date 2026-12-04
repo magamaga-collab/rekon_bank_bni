@@ -360,10 +360,7 @@ def jalankan_rekon_satu_rekening(nama_rek, bank_pilihan, pdf_files, df_gl_raw, m
     df_bank_in = df_bank.copy()
     df_bank_in.attrs = dict(df_bank.attrs)
 
-    if bank_pilihan == "BNI Direct":
-        df_export, df_laporan_final, pesan_audit = proses_rekonsiliasi_bni(df_bank_in, df_book_normalized)
-    else:
-        df_export, df_laporan_final, pesan_audit = proses_rekonsiliasi_mandiri(df_bank_in, df_book_normalized)
+    df_export, df_laporan_final, pesan_audit = jalankan_mesin_rekonsiliasi(df_bank_in, df_book_normalized, bank_pilihan)
 
     df_export, df_laporan_final, pesan_audit = perhalus_label_universal(df_export, df_laporan_final, pesan_audit)
     df_export, df_laporan_final = tambah_kolom_selisih(df_export, df_laporan_final)
